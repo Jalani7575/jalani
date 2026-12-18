@@ -30,3 +30,8 @@
 *.exe
 *.out
 *.app
+
+# App
+node_modules/
+# Student data stays on the academy computer, never in git
+data/
