@@ -178,3 +178,14 @@ input:focus, select:focus { outline: 2px solid #c7d2fe; border-color: var(--bran
 }
 .acts { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
 .acts .btn { justify-content: center; white-space: nowrap; }
+
+/* ---------- save status & Excel ---------- */
+.save-status { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: #eceef4; color: var(--muted); }
+.save-status:empty { display: none; }
+.save-status.ok { background: var(--good-soft); color: var(--good); }
+.save-status.busy { background: var(--brand-soft); color: var(--brand); }
+.save-status.bad { background: var(--bad-soft); color: var(--bad); }
+.save-status.local { background: var(--warn-soft); color: var(--warn); }
+.warn-card { border-left: 4px solid #f59e0b; }
+.warn-card p { line-height: 1.5; }
+code.path { display: inline-block; background: #f1f2f8; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; word-break: break-all; }

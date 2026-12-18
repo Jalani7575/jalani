@@ -1,4 +1,4 @@
-/* Cerebrox Learning Academy — storage (browser localStorage) + backup + sample data. */
+/* Cerebrox Learning Academy — storage (Excel file via server.js, or browser localStorage) + backup + sample data. */
 (function (root) {
   'use strict';
   const C = root.Calc;
@@ -34,22 +34,117 @@
     return s;
   }
 
+  function readLocal() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      return raw ? normalize(JSON.parse(raw)) : null;
+    } catch (e) {
+      console.error('Could not read browser data', e);
+      return null;
+    }
+  }
+
+  /*
+   * Two modes:
+   *  - "server": the app was opened through server.js → data lives in the Excel file on the server.
+   *  - "local":  the app was opened directly (index.html) → data lives in this browser only.
+   */
   const Store = {
     KEY,
     defaultState,
     normalize,
-    load() {
-      try {
-        const raw = localStorage.getItem(KEY);
-        return raw ? normalize(JSON.parse(raw)) : defaultState();
-      } catch (e) {
-        console.error('Could not read saved data', e);
-        return defaultState();
+    mode: 'local',
+    file: '',
+    version: null,
+    status: 'idle', // idle | saving | saved | error | conflict
+    lastError: '',
+    onStatus: null, // (status) => void
+    onConflict: null, // () => void
+    _pending: null,
+    _inflight: false,
+
+    async load() {
+      let r = null;
+      try { r = await fetch('api/data', { cache: 'no-store' }); } catch (_) { r = null; } // opened as a file: no server
+      const isJson = r && (r.headers.get('content-type') || '').includes('application/json');
+      if (r && r.ok && isJson) {
+        const j = await r.json();
+        this.mode = 'server';
+        this.version = j.version;
+        this.file = j.file;
+        this._setStatus('saved');
+        return j.state ? normalize(j.state) : defaultState();
       }
+      if (r && isJson) {
+        // The server is there but could not read the Excel file: never fall back silently.
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.error || 'Server error ' + r.status);
+      }
+      this.mode = 'local';
+      return readLocal() || defaultState();
     },
+
+    /** Browser-only data that could be moved into the Excel file. */
+    localData() { return readLocal(); },
+    clearLocal() { try { localStorage.removeItem(KEY); } catch (_) { /* ignore */ } },
+
     save(state) {
       state.savedAt = new Date().toISOString();
-      localStorage.setItem(KEY, JSON.stringify(state));
+      if (this.mode !== 'server') {
+        localStorage.setItem(KEY, JSON.stringify(state));
+        return;
+      }
+      this._pending = JSON.stringify(state);
+      this._flush();
+    },
+
+    hasUnsaved() { return this.mode === 'server' && (this._inflight || this._pending !== null); },
+
+    async _flush() {
+      if (this._inflight || this._pending === null) return;
+      const body = this._pending;
+      this._pending = null;
+      this._inflight = true;
+      this._setStatus('saving');
+      try {
+        const r = await fetch('api/data', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"version":' + JSON.stringify(this.version) + ',"state":' + body + '}',
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 409) {
+          this._pending = null;
+          this._inflight = false;
+          this._setStatus('conflict', j.error);
+          if (this.onConflict) this.onConflict(j.error);
+          return;
+        }
+        if (!r.ok) throw new Error(j.error || 'Save failed (' + r.status + ')');
+        this.version = j.version;
+        this._inflight = false;
+        if (this._pending !== null) return this._flush();
+        this._setStatus('saved');
+      } catch (e) {
+        this._inflight = false;
+        if (this._pending === null) this._pending = body; // keep the latest data and retry
+        this._setStatus('error', e.message || 'Could not reach the server');
+        clearTimeout(this._retry);
+        this._retry = setTimeout(() => this._flush(), 5000);
+      }
+    },
+
+    async uploadExcel(file) {
+      const r = await fetch('api/import-excel', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Upload failed (' + r.status + ')');
+      return j;
+    },
+
+    _setStatus(s, msg) {
+      this.status = s;
+      this.lastError = msg || '';
+      if (this.onStatus) this.onStatus(s, msg);
     },
     validate(data) {
       if (!data || typeof data !== 'object') throw new Error('File is not a valid backup.');

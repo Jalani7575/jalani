@@ -4,7 +4,8 @@
   const C = window.Calc;
   const S = window.Store;
 
-  let state = S.load();
+  let state = S.defaultState();
+  let booted = false;
   let month = sessionStorage.getItem('cla-month') || C.thisMonth();
   const ui = { studentQuery: '', studentStatus: 'active', feeQuery: '', feeFilter: 'all', openTeacher: null };
 
@@ -19,7 +20,7 @@
   const pct = (n) => fmt(n) + '%';
   const statusBadge = (st) => '<span class="badge ' + st + '">' + ({ paid: 'Paid', partial: 'Partial', unpaid: 'Unpaid', active: 'Active', left: 'Left' }[st] || esc(st)) + '</span>';
 
-  function save() { C.syncAll(state, month); S.save(state); }
+  function save() { if (!booted) return; C.syncAll(state, month); S.save(state); }
   function persistAndRender(msg) { save(); render(); if (msg) toast(msg); }
 
   function toast(msg, kind) {
@@ -156,6 +157,7 @@
   }
 
   function render() {
+    if (!booted) return;
     const r = route();
     const page = PAGES[r.page];
     document.title = page.title + ' · ' + state.settings.academyName;
@@ -172,7 +174,7 @@
     if (!C.isMonth(m)) return;
     month = m;
     sessionStorage.setItem('cla-month', m);
-    if (C.syncAll(state, month)) S.save(state);
+    if (booted && C.syncAll(state, month)) S.save(state);
     render();
   }
 
@@ -635,8 +637,13 @@
       field('Teacher pay is calculated on', select('payoutBasis', [['collected', 'Tuition actually collected'], ['billed', 'Tuition billed (even if unpaid)']], st.payoutBasis)) +
       field('Start billing from month', input('billingStart', st.billingStart, 'type="month" required'), 'No bills are created before this month, even for older admissions') +
       '<div class="field"><span>&nbsp;</span><button class="btn primary" type="submit">Save settings</button></div></form></section>' +
-      '<section class="card pad"><h3>Backup &amp; restore</h3><p class="muted">All data is saved in this browser on this computer' + (state.savedAt ? ' (last saved ' + new Date(state.savedAt).toLocaleString() + ')' : '') + '. Download a backup regularly and keep it safe, it is also how you move data to another computer.</p>' +
-      '<div class="row gap"><button class="btn primary" data-action="backup">Download backup</button><label class="btn">Restore from backup<input type="file" id="restore-file" accept=".json,application/json" hidden></label></div></section>' +
+      (S.mode === 'server'
+        ? '<section class="card pad"><h3>Excel data file</h3><p>All data is saved automatically in this Excel file on the server computer:</p><p><code class="path">' + esc(S.file) + '</code></p>' +
+          '<p class="muted">It has one sheet per table (Students, Enrollments, Teachers, Subjects, Subject Fees, Bills, Bill Lines, Payments, Teacher Payments, Settings) plus report sheets that are recalculated on every save. A copy is kept every day in the <b>backups</b> folder next to it. Keep the file <b>closed</b> in Excel while the app is running, otherwise saving fails.</p>' +
+          '<div class="row gap"><button class="btn primary" data-action="download-excel">Download Excel copy</button><label class="btn">Replace data from an Excel file…<input type="file" id="import-excel" accept=".xlsx" hidden></label><button class="btn" data-action="reload-data">Reload from Excel</button></div></section>'
+        : '<section class="card pad warn-card"><h3>Not connected to the Excel server</h3><p>The app was opened directly, so data is saved only in this browser on this computer. To save everything in an Excel file, start the app with <b>start.bat</b> (Windows) or <b>start.command</b> (Mac) and open <b>http://localhost:3000</b>. See README.</p></section>') +
+      '<section class="card pad"><h3>Backup file (JSON)</h3><p class="muted">' + (state.savedAt ? 'Last saved ' + new Date(state.savedAt).toLocaleString() + '. ' : '') + 'An extra backup you can keep on a USB drive or Google Drive, or restore on another computer.</p>' +
+      '<div class="row gap"><button class="btn" data-action="backup">Download backup</button><label class="btn">Restore from backup<input type="file" id="restore-file" accept=".json,application/json" hidden></label></div></section>' +
       '<section class="card pad"><h3>Sample data &amp; reset</h3><div class="row gap"><button class="btn" data-action="load-sample">Load sample data</button><button class="btn danger" data-action="reset">Erase all data</button></div><p class="muted">Both replace everything currently saved. Download a backup first.</p></section>';
   }
 
@@ -719,6 +726,8 @@
     'export-defaulters': () => downloadCSV('defaulters.csv', [['Roll no', 'Student', 'Class', 'Phone', 'Unpaid months', 'Total due']]
       .concat(state.students.map((s) => ({ s, inv: C.studentInvoices(state, s.id).filter((i) => C.invoiceTotals(i).due > 0) })).filter((x) => x.inv.length)
         .map((x) => [x.s.rollNo, x.s.name, x.s.className, x.s.phone, x.inv.map((i) => i.month).join('; '), C.studentDue(state, x.s.id)]))),
+    'download-excel': () => { location.href = 'api/excel'; },
+    'reload-data': () => reloadData('Reloaded from the Excel file'),
     backup: () => downloadFile('cerebrox-backup-' + C.today() + '.json', JSON.stringify(state, null, 2), 'application/json'),
     'load-sample': () => {
       if ((state.students.length || state.subjects.length) && !confirm('Replace ALL current data with sample data?')) return;
@@ -772,6 +781,12 @@
       reader.readAsText(t.files[0]);
       t.value = '';
     }
+    if (t.id === 'import-excel' && t.files[0]) {
+      const file = t.files[0];
+      t.value = '';
+      if (!confirm('Replace ALL current data with the data in "' + file.name + '"?\n\nToday\'s backup copy of the current file is kept in the backups folder.')) return;
+      S.uploadExcel(file).then((r) => reloadData('Loaded ' + r.students + ' students from ' + file.name)).catch((err) => toast(err.message, 'error'));
+    }
   });
 
   document.addEventListener('submit', (e) => {
@@ -792,6 +807,63 @@
   window.addEventListener('hashchange', () => { closeModal(); render(); });
   window.addEventListener('afterprint', () => { $('#print-area').innerHTML = ''; });
 
-  if (C.syncAll(state, month)) S.save(state);
-  render();
+  /* ---------------- save status & start-up ---------------- */
+  const STATUS = {
+    saved: ['ok', '✓ Saved to Excel'], saving: ['busy', 'Saving…'], error: ['bad', '⚠ Not saved'], conflict: ['bad', '⚠ Changed elsewhere'], local: ['local', 'Browser only'],
+  };
+  function showStatus() {
+    const el = $('#save-status');
+    const [cls, text] = S.mode === 'server' ? STATUS[S.status] || STATUS.saved : STATUS.local;
+    el.className = 'save-status ' + cls;
+    el.textContent = text;
+    el.title = S.mode === 'server' ? (S.lastError || 'Data file: ' + S.file) : 'Not connected to the Excel server: data is saved only in this browser';
+  }
+  S.onStatus = (st, msg) => {
+    showStatus();
+    if (st === 'error') toast('Could not save to Excel: ' + msg + ' (will retry)', 'error');
+  };
+  S.onConflict = (msg) => {
+    alert(msg || 'The data was changed somewhere else.');
+    reloadData('Latest data loaded');
+  };
+  window.addEventListener('beforeunload', (e) => { if (S.hasUnsaved()) { e.preventDefault(); e.returnValue = ''; } });
+
+  async function reloadData(msg) {
+    try {
+      state = await S.load();
+      booted = true;
+      if (C.syncAll(state, month)) S.save(state);
+      render();
+      showStatus();
+      if (msg) toast(msg);
+    } catch (err) {
+      $('#view').innerHTML = '<div class="card pad warn-card"><h3>Could not load the data</h3><p>' + esc(err.message) + '</p><p>If the Excel file is open in Excel, close it and click Try again.</p><button class="btn primary" data-action="reload-data">Try again</button></div>';
+    }
+  }
+
+  async function boot() {
+    $('#view').innerHTML = '<p class="muted">Loading…</p>';
+    try {
+      state = await S.load();
+    } catch (err) {
+      showStatus();
+      $('#view').innerHTML = '<div class="card pad warn-card"><h3>Could not load the data</h3><p>' + esc(err.message) + '</p><p>If the Excel file is open in Excel, close it and click Try again.</p><button class="btn primary" data-action="reload-data">Try again</button></div>';
+      return;
+    }
+    booted = true;
+    showStatus();
+    // First run with the server: offer to move data that was entered earlier in this browser.
+    const local = S.mode === 'server' && !state.students.length && !state.subjects.length ? S.localData() : null;
+    if (local && (local.students.length || local.subjects.length) &&
+      confirm('Data entered earlier in this browser was found (' + local.students.length + ' students, ' + local.subjects.length + ' subjects).\n\nMove it into the Excel file now?')) {
+      state = local;
+      S.clearLocal();
+      save();
+      toast('Browser data moved into the Excel file');
+    } else if (C.syncAll(state, month)) {
+      S.save(state);
+    }
+    render();
+  }
+  boot();
 })();

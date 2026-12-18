@@ -2,22 +2,65 @@
 
 A web app for running **Cerebrox Learning Academy**: student enrollment, monthly fees per subject (tuition + stationery), fee collection with receipts, and automatic teacher payments (70% of tuition).
 
-No installation, no server and no internet needed. It runs in any modern browser.
+All data is saved in an **Excel file** (`data/cerebrox-academy.xlsx`) by a small server program that runs on your laptop. It needs no internet after the first install.
 
-## How to start
+## Install (one time)
 
-**Option 1: open the file.** Double-click `index.html`. It opens in Chrome, Edge or Firefox.
+1. **Install Node.js.** Download the **LTS** version from https://nodejs.org and install it with the default options (Next → Next → Install).
+2. **Download this app.** On GitHub click **Code → Download ZIP**, then right-click the ZIP and choose **Extract All**. Move the folder somewhere permanent, e.g. `Documents\Cerebrox Academy`.
 
-**Option 2: run a local web server** (recommended, behaves exactly like a website):
+## Start the app (every day)
 
-```bash
-python3 -m http.server 8000
-# then open http://localhost:8000
-```
+- **Windows:** double-click **`start.bat`**.
+- **Mac:** double-click **`start.command`**. The first time, right-click it and choose **Open**.
 
-**Option 3: put it online.** Enable GitHub Pages for this repository (Settings → Pages → deploy from branch, root folder) and open the link from any computer. Each computer/browser keeps its **own** data (see *Data & backup* below).
+A black window opens and your browser opens **http://localhost:3000**. The first start takes a minute because it installs the Excel library; this needs internet once.
+
+**Keep the black window open while you use the app.** Close it (or press Ctrl+C) when you're done for the day.
+
+Tip: right-click `start.bat` → **Send to → Desktop (create shortcut)**.
 
 > First time? Go to **Settings & Backup → Load sample data** to see the app filled with example students, then **Erase all data** when you're ready to enter your own.
+
+## The Excel data file
+
+Everything is saved automatically, after every change, in **`data/cerebrox-academy.xlsx`** inside the app folder. The top bar shows **✓ Saved to Excel** after each save.
+
+| Sheet | What it holds |
+|---|---|
+| Read Me | Notes about the file |
+| Report - Monthly | Month-by-month billed, collected, outstanding, teacher payable/paid, academy share (calculated) |
+| Report - Teacher Pay | Each teacher's payable, paid and balance per month (calculated) |
+| Report - Dues | Every student who owes money, with unpaid months (calculated) |
+| Students | Roll no, name, father, phone, class, address, admission, status, concession |
+| Enrollments | Which subjects each student takes, from which month, until which month |
+| Teachers | Name, phone, share % |
+| Subjects | Subject and its teacher |
+| Subject Fees | Monthly tuition and stationery fee for each subject, with the month each fee starts |
+| Bills | One row per student per month: tuition, stationery, concession, net, paid, due, status |
+| Bill Lines | Each subject on each bill, with the teacher's share |
+| Payments | Every fee payment: receipt no, date, month, student, amount, mode |
+| Teacher Payments | Every payment made to a teacher |
+| Settings, Meta | App settings and counters |
+
+Rules for the Excel file:
+
+- **Keep it closed in Excel while the app is running.** Windows locks open files and the app then can't save; the top bar shows **⚠ Not saved** and it retries every few seconds until you close Excel.
+- To **look at** the data at any time, use **Settings & Backup → Download Excel copy**. That opens a copy, so the real file stays free.
+- You *can* edit the real file by hand, for example to correct a phone number. Save it in Excel, close it, then click **Reload from Excel** in Settings, or reload the page. Don't change the ID columns. Report sheets are rebuilt on every save, so edits to them are ignored.
+- If you edit the file while the app is open, the app notices and reloads instead of overwriting your edit.
+- **Backups:** a copy of the file is kept every day in `data/backups/`, for the last 60 days. To go back to one, use **Settings → Replace data from an Excel file…** and pick that backup.
+- To move to another laptop, copy the whole app folder (including `data`), or copy just `data/cerebrox-academy.xlsx` into the `data` folder there.
+
+### Using it from more than one computer (optional)
+
+One laptop runs the server; others on the **same Wi-Fi** can use it in their browser. On that laptop, start the app with **`start-network.bat`** instead of `start.bat`.
+
+The black window then shows an address like `http://192.168.1.5:3000` to open on the other computers. Windows may ask to allow access through the firewall; allow it for **Private networks** only. There is no password, so do this only on your academy's own network.
+
+### Without the server
+
+If you just double-click `index.html`, the app still works, but the top bar shows **Browser only**: data is then saved in that browser, not in Excel. Data entered this way is offered for import into Excel the first time you start the server.
 
 ## Setup order
 
@@ -56,26 +99,31 @@ python3 -m http.server 8000
 
 Use the month selector (top right) to move between months.
 
-## Data & backup
+## Extra backups
 
-Data is saved automatically in the browser (localStorage) on the computer you use. It is **not** shared between computers or browsers, and clearing browser data deletes it. So:
-
-- Use **Settings → Download backup** regularly (e.g. weekly) and keep the `.json` file safe (USB / Google Drive).
-- To move to another computer, download a backup there and use **Restore from backup**.
+Besides the daily Excel copies, **Settings → Download backup** saves a `.json` file you can keep on a USB drive or Google Drive and restore with **Restore from backup**.
 
 ## Project structure
 
 ```
-index.html        app shell and navigation
-css/styles.css    styling (including print layout for receipts / fee slips)
-js/calc.js        all fee / payment / teacher-share calculations (no UI)
-js/store.js       saving, backup validation, sample data
-js/app.js         pages, forms and actions
-tests/            unit tests for the calculations
+start.bat / start.command   one-click start (Windows / Mac)
+start-network.bat           same, but reachable from other computers on the Wi-Fi
+server.js                   backend: serves the app, saves data to the Excel file
+server/excel-store.js       converts app data to and from the Excel workbook
+index.html                  app shell and navigation
+css/styles.css              styling (including print layout for receipts / fee slips)
+js/calc.js                  all fee / payment / teacher-share calculations (shared by browser and server)
+js/store.js                 loading and saving (server or browser), sample data
+js/app.js                   pages, forms and actions
+tests/                      tests for calculations, Excel file and server
+data/                       the Excel data file and backups (created on first save, not in git)
 ```
+
+Settings (environment variables): `PORT` (default 3000), `HOST` (default `127.0.0.1`; `0.0.0.0` for network access), `DATA_FILE` (path of the Excel file).
 
 Run the tests (Node 18+):
 
 ```bash
-node --test tests/*.test.js
+npm install
+npm test
 ```
